@@ -22,6 +22,7 @@ import {
   updateAudio,
 } from './audio.js';
 import { applyPostFx } from './postfx.js';
+import { CombatFrameTiming } from './frame-timing.js';
 import { cleanGuestName, createGuestSession, getGuestRecord, isGuestSession, renameGuest, restoreGuestSession } from './guest.js';
 import { COMBO_CAP, COMBO_STEP_MULT, KILL_BASE_CARRIER, SURGE_SCORE_MULT, WAVE_CLEAR_FLAT, WAVE_CLEAR_STEP } from './score-model.js';
 import { fetchFollowerPubkeys, fetchFollowPubkeys, fetchProfiles, getCachedProfile, profileDisplayName, profilePictureCandidates, type NostrProfile } from './profiles.js';
@@ -112,6 +113,7 @@ declare global {
     neonSentinelVisualAssets?: VisualAssetReadiness;
     neonSentinelPresentationCheck?: () => { stateUnchanged: boolean; cameraUnchanged: boolean; rngCalls: number };
     neonSentinelDebugFrame?: () => ReturnType<typeof makeDebugFrame>;
+    neonSentinelFrameTiming?: CombatFrameTiming;
     neonSentinelFxLabFire?: (key: FxLabKey) => void;
     neonSentinelTrace?: PlaytestTrace;
     neonSentinelTraceSummary?: ReturnType<typeof playtestTraceSummary>;
@@ -1016,6 +1018,9 @@ type FxLabKey = 'shoot' | 'pickup' | 'pickup-big' | 'pickup-rose' | 'pickup-cult
 const DEBUG_GAMEOVER = QUERY.has('gameover');
 const DEBUG_AUTO_SUPPORT = QUERY.has('support');
 const DEBUG_COMBAT = QUERY.has('combat');
+const COMBAT_TIMING = (import.meta.env.DEV || import.meta.env.MODE === 'frame-timing') && DEBUG_COMBAT && QUERY.has('frameTiming')
+  ? new CombatFrameTiming()
+  : null;
 const DEBUG_MUSIC = QUERY.has('musicDebug');
 
 let activePlayerSession: SignetSession | null = null;
@@ -1450,7 +1455,7 @@ function parseStartWave(): number {
 
 function startRun(wave = START_WAVE): void {
   randSource = Math.random;
-  state = makeState(dailyArmed ? dailySeed() : Date.now() >>> 0);
+  state = makeState(COMBAT_TIMING ? 0x6e656f6e : dailyArmed ? dailySeed() : Date.now() >>> 0);
   if (dailyArmed) {
     // The daily gauntlet is one shared field: same seed, same ship, same
     // pressure for everyone. The runId prefix marks the score event's d-tag
@@ -2041,6 +2046,7 @@ function lateWaveSpawnBase(wave: number, bossWave: boolean): number {
 }
 
 function seedDebugCombatScene(): void {
+  if (COMBAT_TIMING) randSource = mulberry32(0x6e656f6e);
   state.wave = Math.max(state.wave, 4);
   state.waveTimer = 18;
   state.waveGrace = 30;
@@ -2264,6 +2270,18 @@ function seedDebugCombatScene(): void {
     state.beacons = CAKE_PICKUP_URLS.map((_,spriteIndex) => ({kind:'cake-piece',x:wrapX(state.ship.x-300+spriteIndex*120),y:state.ship.y,age:0,value:1,ttl:60,spriteIndex}));
     state.message = '';
     state.messageUntil = 0;
+  }
+  if (COMBAT_TIMING) {
+    // A crowded carrier wave with live shots, pickups and contacts. Use the
+    // real spawning and FX paths, with room for a full cold + steady sample.
+    state.wave = 12;
+    state.ship.invuln = 24;
+    const hunter = addEnemy('hunter', 175, -60, -140, 0);
+    const jammer = addEnemy('jammer', -165, -85, 120, 12);
+    addEnemy('abductor', -95, 160, 135, -10);
+    addEnemy('sybil', 285, 104, -120, 0);
+    fireEnemyShot(hunter, 'dart');
+    fireEnemyShot(jammer, 'jam');
   }
 }
 
@@ -2508,6 +2526,7 @@ function addHitstop(seconds: number): void {
 }
 
 function loop(now: number): void {
+  const updateAt = COMBAT_TIMING ? performance.now() : 0;
   const rawMs = now - lastT;
   const dt = Math.min(MAX_DT, rawMs / 1000);
   lastT = now;
@@ -2520,7 +2539,7 @@ function loop(now: number): void {
   // fast-forward, and no rand()/update calls run — daily determinism intact.
   if (state.hitstop > 0 && state.phase === 'playing') {
     state.hitstop = Math.max(0, state.hitstop - dt);
-    render(presentationTime);
+    render(presentationTime, updateAt);
     requestAnimationFrame(loop);
     return;
   }
@@ -2532,7 +2551,7 @@ function loop(now: number): void {
   }
   syncMusicToState();
   renderAlpha = clamp(acc / STEP, 0, 1);
-  render(presentationTime);
+  render(presentationTime, updateAt);
   requestAnimationFrame(loop);
 }
 
@@ -5863,7 +5882,8 @@ function addEnemyStrafe(e: Enemy, amount: number, dt: number, vertical = 0.3): v
   e.vy += Math.cos(phase * 0.82) * amount * vertical * dt;
 }
 
-function render(t: number): void {
+function render(t: number, updateAt = 0): void {
+  const renderAt = COMBAT_TIMING ? performance.now() : 0;
   fitCanvas();
   const meshMode = isMeshModeActive();
   syncMeshCanvas(meshMode);
@@ -5876,13 +5896,20 @@ function render(t: number): void {
   drawBackdrop(t);
   drawWorld(t, meshMode);
   ctx.restore();
+  const worldAt = COMBAT_TIMING ? performance.now() : 0;
   drawFlash();
   drawHud(t);
   drawMessages(t, meshMode);
   if (attractMode) drawAttractOverlay(t);
   applyPostFx(canvas, effectivePostFxTheme(), t * 1000);
-  if (meshMode) meshModule?.renderMeshOverlay(makeMeshFrame(t));
+  const hudAt = COMBAT_TIMING ? performance.now() : 0;
+  if (meshMode) {
+    const gpuTiming = COMBAT_TIMING?.beginGpu(meshModule?.getMeshCanvas(), updateAt) ?? false;
+    meshModule?.renderMeshOverlay(makeMeshFrame(t));
+    COMBAT_TIMING?.endGpu(gpuTiming);
+  }
   endInterpolatedRender();
+  COMBAT_TIMING?.record(updateAt, renderAt, worldAt, hudAt, performance.now() - hudAt);
 }
 
 function effectivePostFxTheme(): ReturnType<typeof getTheme> {
@@ -6033,7 +6060,10 @@ function makeMeshFrame(t: number): MeshFrame {
     viewport: {
       portrait: viewport.portrait,
       cropped: viewport.cropped,
+      visibleX: viewport.x,
+      visibleY: viewport.y,
       visibleW: viewport.w,
+      visibleH: viewport.h,
     },
   };
 }
@@ -15509,6 +15539,7 @@ if (DEBUG_MUSIC) {
   });
 }
 window.neonSentinelDebugFrame = makeDebugFrame;
+if (COMBAT_TIMING) window.neonSentinelFrameTiming = COMBAT_TIMING;
 if (import.meta.env.DEV) {
   window.neonSentinelPresentationCheck = () => {
     const before = JSON.stringify(state);
