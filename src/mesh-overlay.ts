@@ -1356,7 +1356,8 @@ function bakeShotBoltAsset(kind: 'dart' | 'jam' | 'barrage', worldLength: number
   const canvas = document.createElement('canvas');
   canvas.width = W;
   canvas.height = H;
-  const c = canvas.getContext('2d');
+  // Prefer a CPU-backed canvas for this bake's immediate pixel readback.
+  const c = canvas.getContext('2d', { willReadFrequently: true });
   if (!c) {
     return { material: new THREE.MeshBasicMaterial(), worldWidth: worldLength, worldHeight, offsetX };
   }
