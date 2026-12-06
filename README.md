@@ -17,6 +17,12 @@ npm test
 npm run build
 ```
 
+Run `node tools/frame-timing.mjs` to measure frame intervals and long tasks
+in a seeded combat scene at desktop and phone-sized viewports. Use `--headed`
+for a visible window or `--gpu` to request acceleration in an installed
+Google Chrome. The report shows the graphics mode selected by the browser.
+A phone-sized viewport still uses the test machine's hardware.
+
 ## Support
 
 Neon Sentinel follows a value-for-value model. Support links are optional and
