@@ -134,7 +134,10 @@ export interface MeshFrame {
   viewport: {
     portrait: boolean;
     cropped: boolean;
+    visibleX: number;
+    visibleY: number;
     visibleW: number;
+    visibleH: number;
   };
 }
 
@@ -153,6 +156,7 @@ let onContextLostCallback: (() => void) | null = null;
 let lastViewW = -1;
 let lastViewH = -1;
 let lastDpr = -1;
+const lastViewport = new THREE.Vector4(-1, -1, -1, -1);
 
 const CAMERA_Z = 980;
 const BASE_WORLD_W = 6144;
@@ -549,7 +553,7 @@ class ChildPool {
       this.parent.remove(existing);
       disposeIfOwned(existing);
     }
-    const created = new ctor();
+    const created = skipHiddenTransforms(new ctor());
     created.visible = true;
     this.items.set(key, created);
     this.parent.add(created);
@@ -586,6 +590,17 @@ class ChildPool {
   }
 }
 
+// Three.js updates matrix trees before the renderer culls invisible objects.
+// Pool slots own their whole subtree, so parked variants can skip that walk.
+function updateVisibleWorldMatrix(this: THREE.Object3D, force?: boolean): void {
+  if (this.visible) THREE.Object3D.prototype.updateMatrixWorld.call(this, force);
+}
+
+function skipHiddenTransforms<T extends THREE.Object3D>(object: T): T {
+  object.updateMatrixWorld = updateVisibleWorldMatrix;
+  return object;
+}
+
 const childPools = new WeakMap<THREE.Object3D, ChildPool>();
 
 function childPool(container: THREE.Object3D): ChildPool {
@@ -600,7 +615,7 @@ function childPool(container: THREE.Object3D): ChildPool {
 function getEntityGroup(map: Map<number, THREE.Group>, key: number, parent: THREE.Object3D): THREE.Group {
   let group = map.get(key);
   if (!group) {
-    group = new THREE.Group();
+    group = skipHiddenTransforms(new THREE.Group());
     map.set(key, group);
     parent.add(group);
   }
@@ -611,7 +626,7 @@ function getEntityGroup(map: Map<number, THREE.Group>, key: number, parent: THRE
 function getIndexedGroup(arr: THREE.Group[], index: number, parent: THREE.Object3D): THREE.Group {
   let group = arr[index];
   if (!group) {
-    group = new THREE.Group();
+    group = skipHiddenTransforms(new THREE.Group());
     arr[index] = group;
     parent.add(group);
   }
@@ -924,6 +939,33 @@ function hideGameplayGroups(): void {
   hideAllMapped(enemyGroups);
 }
 
+function fitMeshViewport(renderer: THREE.WebGLRenderer, camera: THREE.PerspectiveCamera, frame: MeshFrame): void {
+  const { viewW, viewH, viewport } = frame;
+  const bufferChanged = viewW !== lastViewW || viewH !== lastViewH || frame.dpr !== lastDpr;
+  if (frame.dpr !== lastDpr) renderer.setPixelRatio(frame.dpr);
+  if (viewW !== lastViewW || viewH !== lastViewH) renderer.setSize(viewW, viewH, false);
+  lastViewW = viewW;
+  lastViewH = viewH;
+  lastDpr = frame.dpr;
+
+  // Portrait CSS shows a centre crop of the full-size canvas. An off-axis
+  // camera and matching GL viewport project every visible actor to the same
+  // pixel while letting the renderer cull work outside the actual screen.
+  // Pad rounded edges to accommodate subpixel compositing of the canvas.
+  const x = viewport.cropped ? Math.max(0, Math.floor(viewport.visibleX) - 2) : 0;
+  const y = viewport.cropped ? Math.max(0, Math.floor(viewport.visibleY) - 2) : 0;
+  const w = viewport.cropped ? Math.min(viewW, Math.ceil(viewport.visibleX + viewport.visibleW) + 2) - x : viewW;
+  const h = viewport.cropped ? Math.min(viewH, Math.ceil(viewport.visibleY + viewport.visibleH) + 2) - y : viewH;
+  if (!bufferChanged && lastViewport.x === x && lastViewport.y === y && lastViewport.z === w && lastViewport.w === h) return;
+
+  lastViewport.set(x, y, w, h);
+  renderer.setViewport(x, viewH - y - h, w, h);
+  camera.fov = calcFov(viewH);
+  camera.aspect = viewW / viewH;
+  if (x === 0 && y === 0 && w === viewW && h === viewH) camera.clearViewOffset();
+  else camera.setViewOffset(viewW, viewH, x, y, w, h);
+}
+
 export function renderMeshOverlay(frame: MeshFrame): void {
   activeAvatarKeys.clear();
   for (const url of [...frame.citizens.map(c=>c.avatarUrl),...frame.enemies.map(e=>e.stolenAvatarUrl)]) {
@@ -936,23 +978,12 @@ export function renderMeshOverlay(frame: MeshFrame): void {
   pickupPaths = {};
   const sceneRoot = root;
 
-  if (frame.dpr !== lastDpr) {
-    renderer.setPixelRatio(frame.dpr);
-    lastDpr = frame.dpr;
-  }
-  if (frame.viewW !== lastViewW || frame.viewH !== lastViewH) {
-    renderer.setSize(frame.viewW, frame.viewH, false);
-    lastViewW = frame.viewW;
-    lastViewH = frame.viewH;
-  }
-  camera.aspect = frame.viewW / frame.viewH;
-  camera.fov = calcFov(frame.viewH);
+  fitMeshViewport(renderer, camera, frame);
   const swayX = frame.reducedEffects ? 0 : clamp(frame.ship.vx / 1200, -1, 1) * 8 + Math.sin(frame.t * 1.3) * 2.2;
   const swayY = frame.reducedEffects ? 0 : clamp(frame.ship.vy / 520, -1, 1) * 5 + Math.cos(frame.t * 1.1) * 1.6;
   camera.position.set(frame.viewW / 2 + swayX, frame.viewH / 2 + swayY, CAMERA_Z);
   camera.up.set(frame.reducedEffects ? 0 : Math.sin(frame.t * 0.5) * 0.01, 1, 0);
   camera.lookAt(frame.viewW / 2, frame.viewH / 2, 0);
-  camera.updateProjectionMatrix();
 
   if (frame.phase !== 'title') {
     addCinematicWorld(sceneRoot, frame);
@@ -992,7 +1023,6 @@ export function renderMeshOverlay(frame: MeshFrame): void {
     hideMapEntriesExcept(enemyGroups, usedEnemyIds);
   }
 
-  renderer.clear();
   renderer.render(scene, camera);
 }
 
@@ -1207,7 +1237,7 @@ function addRelayColumn(rootGroup: THREE.Group, frame: MeshFrame, worldX: number
 
 function addSpeedStreaks(rootGroup: THREE.Group, frame: MeshFrame): void {
   if (!speedStreaksGroup) {
-    speedStreaksGroup = new THREE.Group();
+    speedStreaksGroup = skipHiddenTransforms(new THREE.Group());
     rootGroup.add(speedStreaksGroup);
   }
   const group = speedStreaksGroup;
@@ -1540,11 +1570,11 @@ function hideShipShield(): void {
 
 function addShip(rootGroup: THREE.Group, frame: MeshFrame): void {
   if (!shipGroup) {
-    shipGroup = new THREE.Group();
+    shipGroup = skipHiddenTransforms(new THREE.Group());
     rootGroup.add(shipGroup);
   }
   if (!shipExtrasGroup) {
-    shipExtrasGroup = new THREE.Group();
+    shipExtrasGroup = skipHiddenTransforms(new THREE.Group());
     rootGroup.add(shipExtrasGroup);
   }
   if (frame.ship.destroyed) {
@@ -1750,7 +1780,7 @@ function addShip(rootGroup: THREE.Group, frame: MeshFrame): void {
 
 function addShipShieldMesh(rootGroup: THREE.Group, frame: MeshFrame, x: number, y: number, actorScale: number, hits: number): void {
   if (!shipShieldGroup) {
-    shipShieldGroup = new THREE.Group();
+    shipShieldGroup = skipHiddenTransforms(new THREE.Group());
     rootGroup.add(shipShieldGroup);
   }
   shipShieldGroup.visible = true;
