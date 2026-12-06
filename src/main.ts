@@ -2550,10 +2550,13 @@ let renderQualityLow = COARSE_POINTER || (navigator.hardwareConcurrency ?? 8) <=
 
 function sampleFramePerf(rawMs: number): void {
   if (state.phase !== 'playing' || document.hidden) return;
-  if (!Number.isFinite(rawMs) || rawMs <= 0 || rawMs > 250) return;
-  frameEmaMs += (rawMs - frameEmaMs) * 0.08;
+  if (!Number.isFinite(rawMs) || rawMs <= 0) return;
+  // Include sustained slow frames and limit the effect of a tab resuming
+  // after suspension to one bounded sample.
+  const frameMs = Math.min(rawMs, 100);
+  frameEmaMs += (frameMs - frameEmaMs) * 0.08;
   if (!renderQualityLow && frameEmaMs > QUALITY_SLOW_MS) {
-    slowStreakMs += rawMs;
+    slowStreakMs += frameMs;
     if (slowStreakMs > 1600) {
       renderQualityLow = true;
       qualityDemotions += 1;
@@ -2561,10 +2564,10 @@ function sampleFramePerf(rawMs: number): void {
       fastStreakMs = 0;
     }
   } else {
-    slowStreakMs = Math.max(0, slowStreakMs - rawMs * 0.5);
+    slowStreakMs = Math.max(0, slowStreakMs - frameMs * 0.5);
   }
   if (renderQualityLow && qualityDemotions < 2 && frameEmaMs < QUALITY_FAST_MS) {
-    fastStreakMs += rawMs;
+    fastStreakMs += frameMs;
     if (fastStreakMs > 10_000) {
       renderQualityLow = false;
       fastStreakMs = 0;
