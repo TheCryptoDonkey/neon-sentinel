@@ -150,6 +150,7 @@ let scene: THREE.Scene | null = null;
 let camera: THREE.PerspectiveCamera | null = null;
 let root: THREE.Group | null = null;
 let overlayCanvas: HTMLCanvasElement | null = null;
+let initialization: Promise<boolean> | null = null;
 let ready = false;
 let contextLost = false;
 const COMBAT_SHADER_WARMUP_FRAMES = 4;
@@ -802,9 +803,13 @@ function handleContextRestored(): void {
   status('3D cinema mesh restored');
 }
 
-export async function ensureMeshOverlay(options?: MeshOverlayInitOptions): Promise<boolean> {
+export function ensureMeshOverlay(options?: MeshOverlayInitOptions): Promise<boolean> {
   onContextLostCallback = options?.onContextLost ?? onContextLostCallback;
-  if (ready) return true;
+  if (ready) return Promise.resolve(true);
+  return initialization ??= initializeMeshOverlay().finally(() => { initialization = null; });
+}
+
+async function initializeMeshOverlay(): Promise<boolean> {
   overlayCanvas = document.getElementById('game3d') instanceof HTMLCanvasElement
     ? document.getElementById('game3d') as HTMLCanvasElement
     : null;
@@ -828,9 +833,12 @@ export async function ensureMeshOverlay(options?: MeshOverlayInitOptions): Promi
     // pipeline off; if real shadows are ever wanted, receivers and the key
     // light's shadow camera bounds must be wired up first.
     renderer.shadowMap.enabled = false;
-    prepareFlightEnvironment(renderer);
     overlayCanvas.addEventListener('webglcontextlost', handleContextLost, false);
     overlayCanvas.addEventListener('webglcontextrestored', handleContextRestored, false);
+    // Give the vector scene a paint between acquiring the context and baking
+    // the reflection map, which can both stall on the first use of the GPU.
+    await new Promise<void>(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve())));
+    if (!contextLost) prepareFlightEnvironment(renderer);
 
     scene = new THREE.Scene();
     root = new THREE.Group();
@@ -1029,12 +1037,9 @@ function updateMeshScene(frame: MeshFrame): boolean {
 }
 
 export function prepareMeshOverlay(frame: MeshFrame): boolean {
-  if (frame.phase !== 'title' && combatWarmupFrames) {
-    combatWarmupFrames--;
-    return false;
-  }
   if (!renderer || !scene || !camera || !updateMeshScene(frame)) return false;
-  if (combatWarmupFrames === null && frame.phase !== 'title') {
+  if (frame.phase === 'title') return true;
+  if (combatWarmupFrames === null) {
     // Submit the first gameplay programs before the first mesh draw asks
     // the driver for their uniforms. Keep drawing the vector scene during
     // the intervening display frames.
@@ -1042,7 +1047,31 @@ export function prepareMeshOverlay(frame: MeshFrame): boolean {
     combatWarmupFrames = COMBAT_SHADER_WARMUP_FRAMES;
     return false;
   }
+  if (combatWarmupFrames > 0) {
+    if (combatWarmupFrames === 3 || combatWarmupFrames === 1) {
+      warmMeshMaterials(renderer, scene, camera, combatWarmupFrames === 3);
+    }
+    combatWarmupFrames--;
+    return false;
+  }
   return true;
+}
+
+function warmMeshMaterials(renderer: THREE.WebGLRenderer, scene: THREE.Scene, camera: THREE.Camera, standardMaterials: boolean): void {
+  // Use the real framebuffer and lighting while the vector scene is visible.
+  // An offscreen target would select different tone-mapping shader variants.
+  const hidden = new Map<THREE.Object3D, number>();
+  scene.traverseVisible(object => {
+    if (!(object instanceof THREE.Mesh || object instanceof THREE.Line || object instanceof THREE.Sprite)) return;
+    if ((object.material instanceof THREE.MeshStandardMaterial) === standardMaterials) return;
+    hidden.set(object, object.layers.mask);
+    object.layers.mask = 0;
+  });
+  try {
+    renderer.render(scene, camera);
+  } finally {
+    for (const [object, mask] of hidden) object.layers.mask = mask;
+  }
 }
 
 export function drawPreparedMeshOverlay(): void {
