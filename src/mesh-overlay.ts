@@ -152,6 +152,8 @@ let root: THREE.Group | null = null;
 let overlayCanvas: HTMLCanvasElement | null = null;
 let ready = false;
 let contextLost = false;
+const COMBAT_SHADER_WARMUP_FRAMES = 4;
+let combatWarmupFrames: number | null = null;
 let onContextLostCallback: (() => void) | null = null;
 let lastViewW = -1;
 let lastViewH = -1;
@@ -786,6 +788,7 @@ function isMobileHeuristic(): boolean {
 function handleContextLost(event: Event): void {
   event.preventDefault();
   contextLost = true;
+  combatWarmupFrames = null;
   status('3D context lost, pausing');
   onContextLostCallback?.();
 }
@@ -966,12 +969,16 @@ function fitMeshViewport(renderer: THREE.WebGLRenderer, camera: THREE.Perspectiv
   else camera.setViewOffset(viewW, viewH, x, y, w, h);
 }
 
-export function renderMeshOverlay(frame: MeshFrame): void {
+export function prepareMeshOverlay(frame: MeshFrame): boolean {
+  if (!ready || !renderer || !scene || !camera || !root || contextLost) return false;
+  if (frame.phase !== 'title' && combatWarmupFrames) {
+    combatWarmupFrames--;
+    return false;
+  }
   activeAvatarKeys.clear();
   for (const url of [...frame.citizens.map(c=>c.avatarUrl),...frame.enemies.map(e=>e.stolenAvatarUrl)]) {
     if (url) activeAvatarKeys.add(profilePictureCandidates(url).join('|'));
   }
-  if (!ready || !renderer || !scene || !camera || !root || contextLost) return;
   flightShipPath = 'none';
   flightBossPath = 'none';
   alienPaths = {};
@@ -1023,7 +1030,19 @@ export function renderMeshOverlay(frame: MeshFrame): void {
     hideMapEntriesExcept(enemyGroups, usedEnemyIds);
   }
 
-  renderer.render(scene, camera);
+  if (combatWarmupFrames === null && frame.phase !== 'title') {
+    // Submit the first gameplay programs before the first mesh draw asks
+    // the driver for their uniforms. Keep drawing the vector scene during
+    // the intervening display frames.
+    renderer.compile(scene, camera);
+    combatWarmupFrames = COMBAT_SHADER_WARMUP_FRAMES;
+    return false;
+  }
+  return true;
+}
+
+export function renderMeshOverlay(): void {
+  if (renderer && scene && camera && !contextLost) renderer.render(scene, camera);
 }
 
 function addCinematicWorld(rootGroup: THREE.Group, frame: MeshFrame): void {

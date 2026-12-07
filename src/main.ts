@@ -5885,11 +5885,13 @@ function addEnemyStrafe(e: Enemy, amount: number, dt: number, vertical = 0.3): v
 function render(t: number, updateAt = 0): void {
   const renderAt = COMBAT_TIMING ? performance.now() : 0;
   fitCanvas();
-  const meshMode = isMeshModeActive();
+  beginInterpolatedRender(renderAlpha);
+  const meshPrepAt = COMBAT_TIMING ? performance.now() : 0;
+  const meshMode = isMeshModeActive() && meshModule?.prepareMeshOverlay(makeMeshFrame(t)) === true;
+  const meshPrepMs = COMBAT_TIMING ? performance.now() - meshPrepAt : 0;
   syncMeshCanvas(meshMode);
   ctx.fillStyle = '#02040b';
   ctx.fillRect(0, 0, VIEW_W, VIEW_H);
-  beginInterpolatedRender(renderAlpha);
   const shake = screenShake(t);
   ctx.save();
   ctx.translate(shake.x, shake.y);
@@ -5905,11 +5907,11 @@ function render(t: number, updateAt = 0): void {
   const hudAt = COMBAT_TIMING ? performance.now() : 0;
   if (meshMode) {
     const gpuTiming = COMBAT_TIMING?.beginGpu(meshModule?.getMeshCanvas(), updateAt) ?? false;
-    meshModule?.renderMeshOverlay(makeMeshFrame(t));
+    meshModule?.renderMeshOverlay();
     COMBAT_TIMING?.endGpu(gpuTiming);
   }
   endInterpolatedRender();
-  COMBAT_TIMING?.record(updateAt, renderAt, worldAt, hudAt, performance.now() - hudAt);
+  COMBAT_TIMING?.record(updateAt, renderAt, worldAt, hudAt, performance.now() - hudAt, meshPrepMs);
 }
 
 function effectivePostFxTheme(): ReturnType<typeof getTheme> {
@@ -6120,7 +6122,7 @@ function makeDebugFrame() {
   return {
     ...frame,
     presentation: {
-      renderer: meshModule?.isMeshOverlayReady() && getVisualTier() === 'mesh' ? 'mesh' : 'vector',
+      renderer: meshModule?.getMeshCanvas()?.style.visibility === 'visible' ? 'mesh' : 'vector',
       reducedEffects: getReducedEffects(),
       lowCost: lowCostRender(),
       sculptedArt: sculptedArtDiagnostics(),

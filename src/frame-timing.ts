@@ -52,14 +52,14 @@ export class CombatFrameTiming {
     if (active && this.extension) this.context?.endQuery(this.extension.TIME_ELAPSED_EXT);
   }
 
-  record(updateAt: number, renderAt: number, worldAt: number, hudAt: number, meshMs: number): void {
+  record(updateAt: number, renderAt: number, worldAt: number, hudAt: number, meshMs: number, meshPrepMs: number): void {
     if (this.frames.length >= MAX_SAMPLE_FRAMES) return;
     this.frames.push({
       at: updateAt,
       updateMs: renderAt - updateAt,
-      worldMs: worldAt - renderAt,
+      worldMs: worldAt - renderAt - meshPrepMs,
       hudMs: hudAt - worldAt,
-      meshSubmitMs: meshMs,
+      meshSubmitMs: meshMs + meshPrepMs,
     });
   }
 }
