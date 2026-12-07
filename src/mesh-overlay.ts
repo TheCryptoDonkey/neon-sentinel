@@ -969,12 +969,8 @@ function fitMeshViewport(renderer: THREE.WebGLRenderer, camera: THREE.Perspectiv
   else camera.setViewOffset(viewW, viewH, x, y, w, h);
 }
 
-export function prepareMeshOverlay(frame: MeshFrame): boolean {
+function updateMeshScene(frame: MeshFrame): boolean {
   if (!ready || !renderer || !scene || !camera || !root || contextLost) return false;
-  if (frame.phase !== 'title' && combatWarmupFrames) {
-    combatWarmupFrames--;
-    return false;
-  }
   activeAvatarKeys.clear();
   for (const url of [...frame.citizens.map(c=>c.avatarUrl),...frame.enemies.map(e=>e.stolenAvatarUrl)]) {
     if (url) activeAvatarKeys.add(profilePictureCandidates(url).join('|'));
@@ -1029,7 +1025,15 @@ export function prepareMeshOverlay(frame: MeshFrame): boolean {
     }
     hideMapEntriesExcept(enemyGroups, usedEnemyIds);
   }
+  return true;
+}
 
+export function prepareMeshOverlay(frame: MeshFrame): boolean {
+  if (frame.phase !== 'title' && combatWarmupFrames) {
+    combatWarmupFrames--;
+    return false;
+  }
+  if (!renderer || !scene || !camera || !updateMeshScene(frame)) return false;
   if (combatWarmupFrames === null && frame.phase !== 'title') {
     // Submit the first gameplay programs before the first mesh draw asks
     // the driver for their uniforms. Keep drawing the vector scene during
@@ -1041,8 +1045,12 @@ export function prepareMeshOverlay(frame: MeshFrame): boolean {
   return true;
 }
 
-export function renderMeshOverlay(): void {
+export function drawPreparedMeshOverlay(): void {
   if (renderer && scene && camera && !contextLost) renderer.render(scene, camera);
+}
+
+export function renderMeshOverlay(frame: MeshFrame): void {
+  if (updateMeshScene(frame)) drawPreparedMeshOverlay();
 }
 
 function addCinematicWorld(rootGroup: THREE.Group, frame: MeshFrame): void {

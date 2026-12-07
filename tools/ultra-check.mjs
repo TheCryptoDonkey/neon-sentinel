@@ -124,11 +124,21 @@ try {
     let queue = [], tick = 0, origin;
     performance.now = () => 1000 + tick*1000/60;
     window.requestAnimationFrame = fn => { if (origin === undefined) origin = performance.now(); queue.push(fn); return queue.length; };
-    window.ultraAdvance = n => { for (let i=0; i<n; i++) { const batch=queue; queue=[]; tick++; for(const fn of batch) fn(origin + tick*1000/60); } };
+    window.ultraAdvance = (n, advanceClock = true) => { for (let i=0; i<n; i++) { const batch=queue; queue=[]; if (advanceClock) tick++; for(const fn of batch) fn(origin + tick*1000/60); } };
     window.ultraKey = (code, down) => window.dispatchEvent(new KeyboardEvent(down ? 'keydown' : 'keyup', { code, key: code === 'Escape' ? 'Escape' : code, bubbles:true }));
   ` });
   const screenshot = async path => { await evaluate('ultraPaint()'); const r=await send('Page.captureScreenshot',{format:'png'}); writeFileSync(path,Buffer.from(r.data,'base64')); };
   const advance = n => evaluate(`(async () => { for(let i=0;i<${n};i+=6) { ultraAdvance(Math.min(6,${n}-i)); await ultraPaint(); } })()`);
+  const waitForMesh = async name => {
+    // Let rendering warm up while keeping fixed-input simulation traces on
+    // the same ticks as their reference captures.
+    for (let i=0;i<80;i++) {
+      if (await evaluate("window.neonSentinelDebugFrame().presentation?.renderer === 'mesh'")) return;
+      await evaluate('ultraAdvance(1, false)');
+      await delay(100);
+    }
+    throw new Error(`${name}: mesh did not initialise: ${consoleErrors.join('\n')}`);
+  };
   if (contactsOnly) {
     const rosterSource = readFileSync('src/main.ts','utf8').split('const roster = [')[1].split('] satisfies')[0];
     const pubkeys = [...rosterSource.matchAll(/pubkey: '([a-f0-9]{64})'/g)].map(m=>m[1]);
@@ -150,8 +160,9 @@ try {
       await send('Page.navigate',{url:`${baseUrl}?combat&daily${query}`});
       for(let i=0;i<150;i++){if(await evaluate('!!window.neonSentinelDebugFrame'))break;await delay(100);}
       await delay(1000); await advance(1); await delay(1200); await advance(1);
-      let frame=await evaluate('neonSentinelDebugFrame()');
       const vector=query.includes('ultraVector')||query.includes('ultraNoWebGL');
+      if (!vector) await waitForMesh(name);
+      let frame=await evaluate('neonSentinelDebugFrame()');
       if(vector ? frame.presentation.renderer!=='vector' : frame.presentation.renderer!=='mesh')throw new Error(`${name}: wrong renderer`);
       const probe=await evaluate('neonSentinelPresentationCheck()');
       if(!probe.stateUnchanged||!probe.cameraUnchanged||probe.rngCalls)throw new Error(`${name}: presentation altered play`);
@@ -297,6 +308,7 @@ try {
         await send('Page.navigate',{url:`${baseUrl}?combat&daily&cakes${query}`});
         for(let i=0;i<120;i++){if(await evaluate('!!window.neonSentinelDebugFrame'))break;await delay(100);}
         await delay(1200); await advance(1);
+        if (!query.includes('ultraVector')) await waitForMesh(name);
         const start=await evaluate('neonSentinelDebugFrame()');
         if(start.beacons.length!==6||new Set(start.beacons.map(b=>b.spriteIndex)).size!==6)throw new Error(`${name}: cake variants missing`);
         const probe=await evaluate('neonSentinelPresentationCheck()');
@@ -348,11 +360,7 @@ try {
     for (let i=0;i<150;i++) { if (await evaluate('!!window.neonSentinelDebugFrame')) break; await delay(100); }
     await delay(1000); // Allow cold module/texture completion without advancing play.
     if (!baseline && !['saved-vector','no-webgl'].includes(name)) {
-      for (let i=0;i<80;i++) {
-        if (await evaluate("window.neonSentinelDebugFrame().presentation?.renderer === 'mesh'")) break;
-        await delay(100);
-      }
-      if (!await evaluate("window.neonSentinelDebugFrame().presentation?.renderer === 'mesh'")) throw new Error(`${name}: mesh did not initialise: ${consoleErrors.join('\n')}`);
+      await waitForMesh(name);
     }
     await evaluate('ultraAdvance(1)');
     await screenshot(`${out}/${baseline ? 'before' : 'after'}-${name}-pickups.png`);
@@ -401,8 +409,7 @@ try {
       await screenshot(`${out}/after-vector.png`);
       await evaluate("ultraContext.restoreContext()");
       await delay(300);
-      await evaluate('ultraAdvance(1)');
-      if ((await evaluate('window.neonSentinelDebugFrame()')).presentation?.renderer !== 'mesh') throw new Error('Context restore did not recover');
+      await waitForMesh(`${name} after context restore`);
       await screenshot(`${out}/after-restored.png`);
     }
   }
@@ -526,6 +533,7 @@ try {
       // Advance only the render clock once, then allow lazy GLBs to settle
       // without advancing combat, RNG, pickup TTLs or attack timers.
       await delay(1500);
+      if (name !== 'families-vector') await waitForMesh(name);
       const probe=await evaluate('window.neonSentinelPresentationCheck()');
       if(!probe.stateUnchanged || !probe.cameraUnchanged || probe.rngCalls)throw new Error(`${name}: presentation changed play`);
       let frame=await evaluate('window.neonSentinelDebugFrame()');
