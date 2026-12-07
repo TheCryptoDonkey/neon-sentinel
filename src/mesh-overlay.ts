@@ -2919,7 +2919,8 @@ function drawScreenBlendIconMaterial(material: THREE.SpriteMaterial, draw: (ctx:
   const canvas = document.createElement('canvas');
   canvas.width = ICON_TEXTURE_SIZE;
   canvas.height = ICON_TEXTURE_SIZE;
-  const c = canvas.getContext('2d');
+  // The bake reads and rewrites its pixels before uploading the texture.
+  const c = canvas.getContext('2d', { willReadFrequently: true });
   if (!c) return;
   c.fillStyle = '#000000';
   c.fillRect(0, 0, ICON_TEXTURE_SIZE, ICON_TEXTURE_SIZE);

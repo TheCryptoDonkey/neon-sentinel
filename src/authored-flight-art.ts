@@ -58,12 +58,13 @@ async function load(name: FlightModel, asset: Asset): Promise<void> {
   gltf.scene.updateMatrixWorld(true);
   const batches = new Map<string, { geometries: THREE.BufferGeometry[]; material: THREE.MeshStandardMaterial }>();
   const axes = new THREE.Matrix4().makeRotationX(Math.PI / 2);
+  const transform = new THREE.Matrix4();
   gltf.scene.traverse(obj => {
     if (!(obj instanceof THREE.Mesh)) return;
     const material = obj.material as THREE.MeshStandardMaterial;
     material.envMap = environment ?? null;
     material.envMapIntensity = 0.85;
-    const geometry = obj.geometry.clone().applyMatrix4(obj.matrixWorld).applyMatrix4(axes);
+    const geometry = obj.geometry.clone().applyMatrix4(transform.multiplyMatrices(axes, obj.matrixWorld));
     // Blender primitives carry UVs, authored lofts do not. This pipeline is
     // texture-free, so normalize the layouts before merging material batches.
     geometry.deleteAttribute('uv');
