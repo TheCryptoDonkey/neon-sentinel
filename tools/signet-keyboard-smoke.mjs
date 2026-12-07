@@ -32,17 +32,23 @@ try{
   return route.fulfill({contentType:mime[extname(file)]||'application/octet-stream',body});
  });
  const page=await context.newPage();const errors=[];page.on('pageerror',error=>errors.push(error.message));
+ const clockStart=Date.now();
+ await page.clock.install({time:clockStart});
+ await page.clock.pauseAt(clockStart+1000);
  await page.goto(origin+'/?attract=1',{waitUntil:'domcontentloaded'});
- // The deliberately accelerated demo can start while a loaded CI worker is
- // finishing setup. Use the actual cabinet key to return to the title and
- // begin the picker check with a fresh idle interval.
- await page.waitForFunction(()=>!!document.body.dataset.neonPhase && !!window.Signet);
+ // Wait for the restored identity to expose its scores before starting the
+ // idle timer. A loaded worker can otherwise enter attract mode during setup.
+ const recovery=page.locator('#score-recovery-open');
+ await recovery.waitFor({state:'visible'});
+ await page.clock.fastForward(4000);
+ assert.equal(await page.evaluate(()=>window.neonSentinelDebugFrame().demo),true);
  await page.keyboard.press('Escape');
- await page.waitForFunction(()=>document.body.dataset.neonPhase==='title');
- await page.locator('#score-recovery-open').focus();
- await page.waitForTimeout(4000);
+ await recovery.waitFor({state:'visible'});
+ await recovery.focus();
+ assert(await recovery.evaluate(button=>document.activeElement===button));
+ await page.clock.fastForward(4000);
  assert.equal(await page.evaluate(()=>document.body.dataset.neonPhase),'title');
- await page.locator('#score-recovery-open').click();
+ await recovery.click();
  await page.locator('#score-recovery-reconnect').click();
  await page.locator('#signet-login-dialog[open]').waitFor();
  await page.locator('button[data-choice="local-signet"]').press('Enter');
@@ -51,7 +57,7 @@ try{
  await page.evaluate(()=>document.activeElement?.blur());
  assert(!await page.evaluate(()=>!!document.activeElement?.closest('button, a[href], input, select, textarea, [contenteditable="true"]')));
  // The supported attract query reduces the idle interval to 2.6 seconds.
- await page.waitForTimeout(4000);
+ await page.clock.fastForward(4000);
  assert.equal(await page.evaluate(()=>document.body.dataset.neonPhase),'title');
  assert(!await page.locator('#v4v').isVisible());
  await page.keyboard.press('Escape');
