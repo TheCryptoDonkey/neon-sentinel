@@ -5907,7 +5907,7 @@ function render(t: number, updateAt = 0): void {
   const hudAt = COMBAT_TIMING ? performance.now() : 0;
   if (meshMode) {
     const gpuTiming = COMBAT_TIMING?.beginGpu(meshModule?.getMeshCanvas(), updateAt) ?? false;
-    meshModule?.renderMeshOverlay();
+    meshModule?.drawPreparedMeshOverlay();
     COMBAT_TIMING?.endGpu(gpuTiming);
   }
   endInterpolatedRender();
