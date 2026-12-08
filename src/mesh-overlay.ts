@@ -153,6 +153,7 @@ let overlayCanvas: HTMLCanvasElement | null = null;
 let initialization: Promise<boolean> | null = null;
 let ready = false;
 let contextLost = false;
+let mobileRenderer = false;
 const COMBAT_SHADER_WARMUP_FRAMES = 4;
 let combatWarmupFrames: number | null = null;
 let onContextLostCallback: (() => void) | null = null;
@@ -349,6 +350,24 @@ const beaconGeo = (() => {
 })();
 const pickupBarGeo = new THREE.BoxGeometry(1, 1, 1);
 
+function glassMaterials(paint: THREE.MeshStandardMaterialParameters, transmission: number, thickness: number) {
+  // Ordinary translucency keeps the lit glass on the mobile adaptive tier
+  // without drawing the opaque scene again into a refraction buffer.
+  return {
+    refractive: new THREE.MeshPhysicalMaterial({ ...paint, transmission, thickness }),
+    translucent: new THREE.MeshStandardMaterial(paint),
+  };
+}
+
+const canopyMaterials = glassMaterials({
+  color: 0x9dfff8, emissive: 0x32fff1, emissiveIntensity: 1.15,
+  roughness: 0.03, metalness: 0.05, transparent: true, opacity: 0.9,
+}, 0.35, 0.5);
+const vaultMaterials = glassMaterials({
+  color: 0xbffef7, emissive: 0x34ffe7, emissiveIntensity: 0.44,
+  roughness: 0.05, metalness: 0.08, transparent: true, opacity: 0.46,
+}, 0.22, 0.35);
+
 const mats = {
   ship: new THREE.MeshStandardMaterial({ color: 0xdafef7, metalness: 0.72, roughness: 0.18, emissive: 0x116c7a, emissiveIntensity: 0.34 }),
   shipDark: new THREE.MeshStandardMaterial({ color: 0x07141d, metalness: 0.84, roughness: 0.23, emissive: 0x072533, emissiveIntensity: 0.28 }),
@@ -358,7 +377,6 @@ const mats = {
   shipHeavyDark: new THREE.MeshStandardMaterial({ color: 0x1c0c05, metalness: 0.86, roughness: 0.28, emissive: 0x461504, emissiveIntensity: 0.34 }),
   shipInterceptor: new THREE.MeshStandardMaterial({ color: 0xbffff8, metalness: 0.66, roughness: 0.14, emissive: 0x0ac9d1, emissiveIntensity: 0.52 }),
   shipInterceptorDark: new THREE.MeshStandardMaterial({ color: 0x061a22, metalness: 0.82, roughness: 0.2, emissive: 0x06395a, emissiveIntensity: 0.34 }),
-  shipGlass: new THREE.MeshPhysicalMaterial({ color: 0x9dfff8, emissive: 0x32fff1, emissiveIntensity: 1.15, roughness: 0.03, metalness: 0.05, transmission: 0.35, thickness: 0.5, transparent: true, opacity: 0.9 }),
   shipEngine: new THREE.MeshBasicMaterial({ color: 0xffd84a, transparent: true, opacity: 0.82, blending: THREE.AdditiveBlending }),
   abductor: new THREE.MeshStandardMaterial({ color: 0xff4d5e, metalness: 0.56, roughness: 0.22, emissive: 0xff183a, emissiveIntensity: 1.0 }),
   abductorDark: new THREE.MeshStandardMaterial({ color: 0x280910, metalness: 0.78, roughness: 0.28, emissive: 0x4a0713, emissiveIntensity: 0.54 }),
@@ -403,7 +421,6 @@ const mats = {
   towerHot: new THREE.MeshBasicMaterial({ color: 0x5effdb, transparent: true, opacity: 0.62, blending: THREE.AdditiveBlending, depthWrite: false }),
   ground: new THREE.MeshStandardMaterial({ color: 0x0b564b, metalness: 0.18, roughness: 0.5, emissive: 0x0c7b6d, emissiveIntensity: 0.42, transparent: true, opacity: 0.68 }),
   habitatDark: new THREE.MeshStandardMaterial({ color: 0x061115, metalness: 0.52, roughness: 0.36, emissive: 0x18080e, emissiveIntensity: 0.18, transparent: true, opacity: 0.72 }),
-  habitatGlass: new THREE.MeshPhysicalMaterial({ color: 0xbffef7, emissive: 0x34ffe7, emissiveIntensity: 0.44, roughness: 0.05, metalness: 0.08, transmission: 0.22, thickness: 0.35, transparent: true, opacity: 0.46 }),
   lifeBeacon: new THREE.MeshPhongMaterial({ color: 0xd7ffe1, map: makeLifeTexture(), emissive: 0x1f7f52, emissiveIntensity: 0.5, shininess: 140, specular: 0xffffff }),
   pickupRelay: new THREE.MeshStandardMaterial({ color: 0x8cffb4, metalness: 0.26, roughness: 0.24, emissive: 0x1f7f52, emissiveIntensity: 0.74 }),
   pickupCharge: new THREE.MeshStandardMaterial({ color: 0xffd84a, metalness: 0.56, roughness: 0.16, emissive: 0x8a5b00, emissiveIntensity: 0.9 }),
@@ -816,11 +833,11 @@ async function initializeMeshOverlay(): Promise<boolean> {
   if (!overlayCanvas) return false;
 
   try {
-    const mobile = isMobileHeuristic();
+    mobileRenderer = isMobileHeuristic();
     renderer = new THREE.WebGLRenderer({
       canvas: overlayCanvas,
       alpha: true,
-      antialias: !mobile,
+      antialias: !mobileRenderer,
       premultipliedAlpha: false,
       powerPreference: 'high-performance',
     });
@@ -1804,7 +1821,8 @@ function addShip(rootGroup: THREE.Group, frame: MeshFrame): void {
     }
   }
 
-  const canopy = pool.mesh('canopy', shipCanopyGeo, mats.shipGlass);
+  const canopyGlass = mobileRenderer && frame.lowCost ? canopyMaterials.translucent : canopyMaterials.refractive;
+  const canopy = pool.mesh('canopy', shipCanopyGeo, canopyGlass);
   canopy.position.set(interceptor ? 26 : heavy ? 11 : 17, heavy ? -2 : -4, 18);
   canopy.scale.set(interceptor ? 1.5 : heavy ? 1.7 : 1.85, interceptor ? 0.58 : heavy ? 0.88 : 0.78, heavy ? 0.56 : 0.48);
 
@@ -2005,7 +2023,8 @@ function addCitizenHabitat(rootGroup: THREE.Group, frame: MeshFrame, citizen: Me
   pad.position.set(0, 2, -4);
   pad.scale.set(1.0 + (targeted ? citizen.capture * 0.14 : 0), 0.46, 0.34);
 
-  const vault = pool.mesh('vault', habitatVaultGeo, dangerous ? mats.habitatDark : mats.habitatGlass);
+  const vaultGlass = mobileRenderer && frame.lowCost ? vaultMaterials.translucent : vaultMaterials.refractive;
+  const vault = pool.mesh('vault', habitatVaultGeo, dangerous ? mats.habitatDark : vaultGlass);
   vault.position.set(0, -22, 12);
   vault.scale.set(1.12, 0.84, 0.78);
 
