@@ -5890,10 +5890,25 @@ function render(t: number, updateAt = 0): void {
   const meshMode = isMeshModeActive() && meshModule?.prepareMeshOverlay(makeMeshFrame(t)) === true;
   const meshPrepMs = COMBAT_TIMING ? performance.now() - meshPrepAt : 0;
   syncMeshCanvas(meshMode);
+  const theme = effectivePostFxTheme();
   ctx.fillStyle = '#02040b';
   ctx.fillRect(0, 0, VIEW_W, VIEW_H);
   const shake = screenShake(t);
   ctx.save();
+  if (theme === 'none') {
+    const viewport = visibleCanvasRect();
+    if (viewport.cropped) {
+      // Skip world paint outside the display, with room for interpolation
+      // at the crop edges. Post-processing can sample the full canvas.
+      const left = Math.floor(viewport.x) - 2;
+      const top = Math.floor(viewport.y) - 2;
+      const right = Math.ceil(viewport.x + viewport.w) + 2;
+      const bottom = Math.ceil(viewport.y + viewport.h) + 2;
+      ctx.beginPath();
+      ctx.rect(left, top, right - left, bottom - top);
+      ctx.clip();
+    }
+  }
   ctx.translate(shake.x, shake.y);
   drawBackdrop(t);
   drawWorld(t, meshMode);
@@ -5903,7 +5918,7 @@ function render(t: number, updateAt = 0): void {
   drawHud(t);
   drawMessages(t, meshMode);
   if (attractMode) drawAttractOverlay(t);
-  applyPostFx(canvas, effectivePostFxTheme(), t * 1000);
+  applyPostFx(canvas, theme, t * 1000);
   const hudAt = COMBAT_TIMING ? performance.now() : 0;
   if (meshMode) {
     const gpuTiming = COMBAT_TIMING?.beginGpu(meshModule?.getMeshCanvas(), updateAt) ?? false;
