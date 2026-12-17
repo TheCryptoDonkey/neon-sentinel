@@ -21,7 +21,7 @@ The queue refuses overflow, damaged storage and quota errors without evicting
 unpublished runs. Signature waits and request/response-body waits are bounded.
 Signing failure never converts a personal run to guest or starts a payment.
 
-Signet Login is pinned to 0.17.3 and its vendored bundle is checked against the
+Signet Login is pinned to 0.25.0 and its vendored bundle is checked against the
 locked package during builds. Startup waits for a delayed SDK, consumes validated
 redirect callbacks before session restoration, and rejects invalid callbacks.
 Restored identity alone does not qualify as a live signer. The Android signer

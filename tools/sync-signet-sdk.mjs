@@ -3,7 +3,7 @@ import {copyFileSync,readFileSync,existsSync} from 'node:fs';
 import {createHash} from 'node:crypto';
 const require=createRequire(import.meta.url);
 const source=require.resolve('signet-login/iife');
-const targets=['signet-login.iife.js','signet-login-0.17.3.iife.js'];
+const targets=['signet-login.iife.js','signet-login-0.25.0.iife.js'];
 const hash=value=>createHash('sha256').update(value).digest('hex');
 const expected=hash(readFileSync(source));
 for(const name of targets){
