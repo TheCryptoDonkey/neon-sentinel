@@ -12,7 +12,7 @@ const origin='https://neonsentinel.com';
 const pubkey=getPublicKey(generateSecretKey());
 const key='neonsentinel:personal-score-outbox:v1';
 const receipts=[{pubkey,summary:{runId:'keyboard-fixture',playerMode:'nostr',playerPubkey:pubkey,score:1,wave:1,sats:0,startedAt:1,finishedAt:2,durationMs:1,rescues:0,knownRescues:0,lost:0,maxCombo:0}}];
-const sdkPath='/signet/signet-login-0.17.3.iife.js';
+const sdkPath='/signet/signet-login-0.25.0.iife.js';
 const mime={'.html':'text/html','.js':'text/javascript','.css':'text/css','.json':'application/json','.webp':'image/webp','.png':'image/png','.svg':'image/svg+xml','.m4a':'audio/mp4'};
 const browser=await chromium.launch(process.env.PLAYWRIGHT_EXECUTABLE_PATH?{executablePath:process.env.PLAYWRIGHT_EXECUTABLE_PATH}:{});
 try{
